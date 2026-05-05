@@ -64,6 +64,9 @@
   let nextFinalId = $state(1);
   let isDetecting = $state(false);
 
+  // timestamp of the last successful assignment — used to ignore stale lastSeenMs
+  let lastAssignedMs = $state(0);
+
   // error
   let errMsg = $state('');
 
@@ -126,11 +129,17 @@
 
     if (!liveScale) return;
 
+    // Require the scale to have been seen after the last assignment.
+    // This ensures the user physically disconnected and reconnected a new scale
+    // rather than the effect firing again on a stale lastSeenMs from the just-renamed unit.
+    if (liveScale.lastSeenMs <= lastAssignedMs) return;
+
     // Guard: the next temp slot should not already exist
     const nextTempId = TEMP_BASE + tempScales.length;
     if (tempScales.some(ts => ts.tempId === nextTempId)) return;
 
     assignGuard = true;
+    lastAssignedMs = Date.now();
     assignScale(defaultId, nextTempId).finally(() => {
       assignGuard = false;
     });
