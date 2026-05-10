@@ -234,6 +234,12 @@ fn send_zero(id: u8, state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn send_cal_zero(id: u8, state: State<'_, AppState>) -> Result<(), String> {
+    // Scale ignores Cal Zero sent in isolation — it requires the calibration read
+    // sequence first (confirmed live: isolated send echoes but applies nothing).
+    queue(build_read_weight(id).to_vec(), &state)?;
+    for &op in &[0x8Du8, 0x85, 0x84, 0x8C, 0x81] {
+        queue(build_read_param(id, op).to_vec(), &state)?;
+    }
     queue(build_write_cmd(id, 0x04, 0x01, 0x01, 0x01).to_vec(), &state)
 }
 

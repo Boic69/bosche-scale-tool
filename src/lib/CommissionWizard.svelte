@@ -32,8 +32,8 @@
   // ── constants ────────────────────────────────────────────────────────────
 
   const TEMP_BASE = 100;
-  const DETECT_THRESHOLD = 500;
   const STABILIZE_MS = 1500;
+  const LIVE_MS = 2500;
 
   // ── wizard state ─────────────────────────────────────────────────────────
 
@@ -97,7 +97,12 @@
       return `All ${scaleCount} scales assigned`;
     }
     if (phase === 'zeroing') return 'Zeroing scales…';
-    if (phase === 'calibrating') return `Place ${knownWeight}g on any scale`;
+    if (phase === 'calibrating') {
+      const uncal = tempScales.filter(ts => !ts.calibrated && ts.finalId === null);
+      const anyConnected = uncal.some(ts => isConnected(ts));
+      if (uncal.length > 0 && !anyConnected) return 'Reconnect a scale to continue';
+      return `Place ${knownWeight}g on any scale`;
+    }
     if (phase === 'done') return `All ${scaleCount} scales commissioned`;
     return '';
   });
@@ -185,20 +190,22 @@
     phase = 'zeroing';
     errMsg = '';
 
-    // Send cal_zero to each temp scale with 100ms gaps
+    // Send cal_zero only to connected temp scales (each queues 7 commands internally)
+    let sent = 0;
     for (let i = 0; i < tempScales.length; i++) {
+      const live = scales.find(s => s.id === tempScales[i].tempId);
+      if (!live || Date.now() - live.lastSeenMs >= LIVE_MS) continue;
       try {
         await invoke('send_cal_zero', { id: tempScales[i].tempId });
+        sent++;
       } catch {
         // continue on error
       }
-      if (i < tempScales.length - 1) {
-        await delay(100);
-      }
+      if (i < tempScales.length - 1) await delay(100);
     }
 
-    // Wait for readings to settle
-    await delay(2000);
+    // Each cal_zero queues 7 serial commands (~80ms each) — wait for all to drain then settle
+    await delay(sent * 600 + 2000);
 
     // Record baselines from current scale readings
     tempScales = tempScales.map(ts => {
@@ -234,8 +241,9 @@
       if (!live || ts.baseline === null) continue;
 
       const delta = live.rawValue - ts.baseline;
+      const detectThreshold = knownWeight * 0.5;
 
-      if (delta > DETECT_THRESHOLD) {
+      if (delta > detectThreshold) {
         anyDetecting = true;
         if (ts.detectStartMs === null) {
           // Start timing detection
@@ -281,7 +289,7 @@
     isDetecting = false;
 
     try {
-      await invoke('set_load', { id: ts.tempId, value: knownWeight });
+      await invoke('set_load', { id: ts.tempId, value: Math.round(knownWeight) });
       await delay(200);
       await invoke('set_address', { oldAddr: ts.tempId, newAddr: finalId });
 
@@ -319,16 +327,23 @@
 
   // ── dot helpers ────────────────────────────────────────────────────────
 
+  function isConnected(ts: TempScale): boolean {
+    const live = scales.find(s => s.id === ts.tempId);
+    return live !== undefined && Date.now() - live.lastSeenMs < LIVE_MS;
+  }
+
   function dotClass(ts: TempScale): string {
     if (ts.calibrated) return 'sdot calibrated';
     if (ts.finalId !== null) return 'sdot processing';
     if (ts.detecting) return 'sdot detecting';
+    if (!isConnected(ts)) return 'sdot offline';
     return 'sdot';
   }
 
   function dotLblClass(ts: TempScale): string {
     if (ts.calibrated) return 'dot-lbl calibrated';
     if (ts.detecting) return 'dot-lbl detecting';
+    if (!isConnected(ts)) return 'dot-lbl offline';
     return 'dot-lbl';
   }
 
@@ -336,6 +351,7 @@
     if (ts.calibrated) return 'cal ✓';
     if (ts.finalId !== null) return 'cal…';
     if (ts.detecting) return 'detecting…';
+    if (!isConnected(ts)) return 'offline';
     return 'waiting';
   }
 
@@ -419,6 +435,7 @@
             class="cal-input"
             type="number"
             min="1"
+            step="1"
             bind:value={knownWeight}
           />
         </div>
@@ -806,6 +823,11 @@
     animation: process-pulse 1.2s ease-in-out infinite;
   }
 
+  .sdot.offline {
+    background: #3F3F46;
+    opacity: 0.4;
+  }
+
   @keyframes detect-pulse {
     0%, 100% {
       transform: scale(1);
@@ -832,6 +854,7 @@
 
   .dot-lbl.detecting  { color: #FBBF24; font-weight: 600; }
   .dot-lbl.calibrated { color: rgba(52,211,153,0.55); }
+  .dot-lbl.offline    { color: #52525B; opacity: 0.6; }
 
   /* ── scan caption ───────────────────────────────────────────────── */
   .scan-caption {

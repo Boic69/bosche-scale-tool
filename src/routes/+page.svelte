@@ -81,14 +81,18 @@
 
   // ── helpers ────────────────────────────────────────────────────────────────
 
-  function formatWeight(raw: number): string {
-    return (raw / 1000).toFixed(3);
+  function signedValue(raw: number, flags: number): number {
+    return (flags & 0xC0) === 0x80 ? -raw : raw;
+  }
+
+  function formatWeight(raw: number, flags: number): string {
+    return (signedValue(raw, flags) / 1000).toFixed(3);
   }
 
   function statusLabel(flags: number): string {
     if (flags === 0xE0) return 'UNCAL';
     if (flags === 0x70) return 'ZERO';
-    if (flags === 0x60) return 'OK';
+    if (flags === 0x60 || flags === 0x20 || flags === 0x30 || flags === 0xA0) return 'OK';
     return `0x${flags.toString(16).toUpperCase().padStart(2, '0')}`;
   }
 
@@ -285,7 +289,7 @@
 
   async function applyAddr(id: number): Promise<void> {
     const newId = parseInt(calNewAddr, 10);
-    if (isNaN(newId) || newId < 0 || newId > 255) return;
+    if (isNaN(newId) || newId < 1 || newId > 199) return;
     try {
       await invoke('set_address', { oldAddr: id, newAddr: newId });
       // Mark old scale as renaming — keeps card visible, sidebar stays open
@@ -322,7 +326,7 @@
     <div class="header-brand">
       <span class="header-logo">⚖</span>
       <span class="header-title">Bosche Scale Tool</span>
-      <button class="commission-btn" onclick={() => { wizardOpen = true; }}>Commission</button>
+      <button class="commission-btn" onclick={() => { wizardOpen = true; }} disabled={!connected} title={!connected ? 'Connect to a port first' : ''}>Commission</button>
     </div>
     <div class="header-status">
       <span class="dot {connected ? 'dot-green' : 'dot-red'}"></span>
@@ -345,7 +349,7 @@
         </div>
 
         <div class="panel-weight">
-          <span class="big-value">{formatWeight(sel.rawValue)}</span>
+          <span class="big-value">{formatWeight(sel.rawValue, sel.flags)}</span>
           <span class="big-unit">kg</span>
         </div>
 
@@ -359,7 +363,7 @@
         </div>
 
         <div class="panel-actions">
-          <button class="action-btn action-zero" onclick={() => doZero(sel!.id)}>Zero</button>
+          <button class="action-btn action-zero" onclick={() => doZero(sel!.id)}>Tare</button>
           <button class="action-btn action-calzero" onclick={() => doCalZero(sel!.id)}>Cal Zero</button>
           <button class="action-btn action-read" onclick={() => doReadParams(sel!.id)}>Read Params</button>
         </div>
@@ -382,7 +386,7 @@
           </div>
 
           <div class="cal-group">
-            <label class="cal-label" for="cal-load">Load (raw counts)</label>
+            <label class="cal-label" for="cal-load">Load (grams)</label>
             <div class="cal-row">
               <input id="cal-load" class="cal-input" type="number" bind:value={calLoad} />
               <button class="set-btn" onclick={() => applyLoad(sel!.id)}>Set</button>
@@ -450,14 +454,14 @@
                 {/if}
               </div>
               <div class="card-weight">
-                <span class="card-value">{formatWeight(scale.rawValue)}</span>
+                <span class="card-value">{formatWeight(scale.rawValue, scale.flags)}</span>
                 <span class="card-unit">kg</span>
               </div>
               <div class="card-footer">
                 {#if scale.filter !== null}<span class="card-meta">F:{scale.filter}</span>{/if}
                 {#if scale.incIdx !== null}<span class="card-meta">Δ{INC_LABELS[scale.incIdx] ?? '?'}</span>{/if}
                 {#if scale.maxRaw !== null}<span class="card-meta">Max:{scale.maxRaw}</span>{/if}
-                <button class="zero-pill" onclick={(e) => { e.stopPropagation(); doZero(scale.id); }}>Zero</button>
+                <button class="zero-pill" onclick={(e) => { e.stopPropagation(); doZero(scale.id); }}>Tare</button>
               </div>
             </div>
           {/each}
@@ -623,6 +627,7 @@
   }
 
   .commission-btn:hover { background: rgba(129,140,248,0.2); }
+  .commission-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 
   .header-status {
     display: flex;
